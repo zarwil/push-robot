@@ -50,7 +50,11 @@ static void runSequence() {
 static void goToSleep() {
   face.sleep();
   motion.arm();  // new rest reference + clear pending interrupt (needs Wire/interrupts)
-  DBG(F("sleep"));
+#if DEBUG_SERIAL
+  // INT1 must be HIGH here, or the MCU wakes again immediately.
+  Serial.print(F("sleep, INT1="));
+  Serial.println(digitalRead(PIN_ACCEL_INT) ? F("high") : F("LOW (will wake at once!)"));
+#endif
   DBG_FLUSH();
 
   const uint8_t adcsra = ADCSRA;
@@ -72,9 +76,18 @@ static void goToSleep() {
   // --- woken by push ---
   sleep_disable();
   ADCSRA = adcsra;
-  motion.clearInterrupt();
+  const uint8_t src = motion.clearInterrupt();
   face.wake();
-  DBG(F("wake"));
+#if DEBUG_SERIAL
+  static uint16_t wakes = 0;
+  Serial.print(F("wake #"));
+  Serial.print(++wakes);
+  Serial.print(F(" INT_SOURCE=0x"));
+  Serial.print(src, HEX);
+  Serial.println((src & 0x10) ? F(" (activity)") : F(" (NO activity bit: spurious/floating D2?)"));
+#else
+  (void)src;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -83,7 +96,8 @@ void setup() {
 #if DEBUG_SERIAL
   Serial.begin(115200);
 #endif
-  pinMode(PIN_ACCEL_INT, INPUT);  // ADXL345 INT1 is push-pull
+  pinMode(PIN_ACCEL_INT, INPUT_PULLUP);  // INT1 is push-pull; pull-up keeps D2 HIGH
+                                         // if the wire is broken (no random wakes)
 
   Wire.begin();
   Wire.setClock(I2C_CLOCK_HZ);

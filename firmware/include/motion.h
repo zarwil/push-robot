@@ -14,8 +14,9 @@ public:
   // Call right before sleeping. Needs interrupts enabled (uses Wire).
   void arm();
 
-  // Read INT_SOURCE, which releases the INT1 line.
-  void clearInterrupt();
+  // Read INT_SOURCE, which releases the INT1 line. Returns its value
+  // (bit 4 = Activity, bit 7 = DATA_READY) for debugging.
+  uint8_t clearInterrupt();
 
   void readRaw(int16_t& x, int16_t& y, int16_t& z);
 

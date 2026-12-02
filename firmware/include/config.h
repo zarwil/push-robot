@@ -12,7 +12,7 @@ constexpr uint16_t TEXT_HOLD_MS = 4000;
 constexpr uint32_t I2C_CLOCK_HZ = 400000;
 
 // Serial debug output. Costs ~200 B of RAM when enabled.
-#define DEBUG_SERIAL 0
+#define DEBUG_SERIAL 1
 
 #if DEBUG_SERIAL
   #define DBG(x)      Serial.println(x)

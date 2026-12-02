@@ -46,8 +46,8 @@ void Motion::arm() {
   clearInterrupt();
 }
 
-void Motion::clearInterrupt() {
-  (void)read(REG_INT_SOURCE);
+uint8_t Motion::clearInterrupt() {
+  return read(REG_INT_SOURCE);
 }
 
 void Motion::readRaw(int16_t& x, int16_t& y, int16_t& z) {
