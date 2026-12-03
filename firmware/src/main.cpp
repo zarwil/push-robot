@@ -2,11 +2,15 @@
 // and one of three random texts on a 128x64 SSD1306 OLED.
 //
 // Flow:  power-on -> sequence -> sleep -> (push) -> sequence -> sleep ...
+// Sleep = display off, MCU in power-down. The watchdog timer wakes it every
+// SLEEP_WDTO for one accelerometer reading; no external interrupt is used.
 
 #include <Arduino.h>
 #include <U8g2lib.h>
 #include <Wire.h>
 #include <avr/sleep.h>
+#include <avr/wdt.h>
+#include <math.h>
 
 #include "config.h"
 #include "face.h"
@@ -20,12 +24,6 @@ Face face(display);
 Motion motion;
 
 // ---------------------------------------------------------------------------
-
-static void onWake() {
-  // LOW-level interrupt keeps firing while INT1 is low, so detach at once.
-  sleep_disable();
-  detachInterrupt(digitalPinToInterrupt(PIN_ACCEL_INT));
-}
 
 static uint32_t makeSeed() {
   uint32_t s = 0;
@@ -47,47 +45,57 @@ static void runSequence() {
   delay(TEXT_HOLD_MS);
 }
 
-static void goToSleep() {
-  face.sleep();
-  motion.arm();  // new rest reference + clear pending interrupt (needs Wire/interrupts)
+// Poll the accelerometer once; true if total acceleration exceeds the threshold.
+static bool pushDetected() {
+  int16_t x, y, z;
+  motion.readMg(x, y, z);
+  const uint16_t total =
+      (uint16_t)sqrt((float)x * x + (float)y * y + (float)z * z);
 #if DEBUG_SERIAL
-  // INT1 must be HIGH here, or the MCU wakes again immediately.
-  Serial.print(F("sleep, INT1="));
-  Serial.println(digitalRead(PIN_ACCEL_INT) ? F("high") : F("LOW (will wake at once!)"));
+  Serial.print(F("x="));
+  Serial.print(x);
+  Serial.print(F(" y="));
+  Serial.print(y);
+  Serial.print(F(" z="));
+  Serial.print(z);
+  Serial.print(F(" total="));
+  Serial.print(total);
+  Serial.println(F(" mg"));
 #endif
-  DBG_FLUSH();
+  return total > WAKE_THRESHOLD_MG;
+}
+
+// Watchdog in interrupt-only mode: just wakes the MCU, never resets it.
+ISR(WDT_vect) {
+  wdt_disable();
+}
+
+// Power-down for SLEEP_WDTO. millis() does not advance while asleep.
+static void sleepOneInterval() {
+  DBG_FLUSH();  // finish sending debug output before the UART stops
 
   const uint8_t adcsra = ADCSRA;
   ADCSRA = 0;  // ADC off
   set_sleep_mode(SLEEP_MODE_PWR_DOWN);
 
+  // WDTO_* encodes WDP3 in bit 3; in WDTCSR it lives at bit 5.
+  const uint8_t prescaler = (SLEEP_WDTO & 0x07) | ((SLEEP_WDTO & 0x08) ? bit(WDP3) : 0);
+
   noInterrupts();
+  MCUSR &= ~bit(WDRF);
+  WDTCSR = bit(WDCE) | bit(WDE);     // timed sequence to change the WDT
+  WDTCSR = bit(WDIE) | prescaler;    // interrupt mode, no reset
+  wdt_reset();
   sleep_enable();
-  EIFR = bit(INTF0);
-  // Only a LOW-level interrupt is guaranteed to wake the 328P from power-down;
-  // the ADXL345 INT1 is configured active-low for this.
-  attachInterrupt(digitalPinToInterrupt(PIN_ACCEL_INT), onWake, LOW);
   // Disable brown-out detector during sleep (timed sequence).
   MCUCR = bit(BODS) | bit(BODSE);
   MCUCR = bit(BODS);
   interrupts();  // the next instruction always runs before any ISR
   sleep_cpu();
 
-  // --- woken by push ---
+  // --- woken by the watchdog ---
   sleep_disable();
   ADCSRA = adcsra;
-  const uint8_t src = motion.clearInterrupt();
-  face.wake();
-#if DEBUG_SERIAL
-  static uint16_t wakes = 0;
-  Serial.print(F("wake #"));
-  Serial.print(++wakes);
-  Serial.print(F(" INT_SOURCE=0x"));
-  Serial.print(src, HEX);
-  Serial.println((src & 0x10) ? F(" (activity)") : F(" (NO activity bit: spurious/floating D2?)"));
-#else
-  (void)src;
-#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -96,23 +104,28 @@ void setup() {
 #if DEBUG_SERIAL
   Serial.begin(115200);
 #endif
-  pinMode(PIN_ACCEL_INT, INPUT_PULLUP);  // INT1 is push-pull; pull-up keeps D2 HIGH
-                                         // if the wire is broken (no random wakes)
+  // D2 (ADXL345 INT1) is unused; pull-up keeps it from floating if not wired.
+  pinMode(PIN_ACCEL_INT, INPUT_PULLUP);
 
   Wire.begin();
   Wire.setClock(I2C_CLOCK_HZ);
   face.begin(I2C_ADDR_OLED, I2C_CLOCK_HZ);
 
-  if (!motion.begin(I2C_ADDR_ACCEL, ACTIVITY_THRESHOLD)) {
+  if (!motion.begin(I2C_ADDR_ACCEL)) {
     face.showMessage(PSTR("ADXL345\nnot found"));
     for (;;) {}
   }
 
   randomSeed(makeSeed());
   runSequence();  // sign of life on power-up
+  face.sleep();
 }
 
 void loop() {
-  goToSleep();
-  runSequence();
+  if (pushDetected()) {
+    face.wake();
+    runSequence();
+    face.sleep();
+  }
+  sleepOneInterval();
 }

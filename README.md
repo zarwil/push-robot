@@ -4,6 +4,20 @@ A 3D-printed robot with an Arduino Nano brain. It sleeps until pushed, then
 opens its eyes on a 128×64 OLED, looks around, blinks and shows one of three
 random messages before going back to sleep.
 
+## How push detection works
+
+The Nano sleeps in power-down mode with the display off. Every second the
+watchdog timer wakes it for a few milliseconds to read the ADXL345 once. If
+the total acceleration √(x² + y² + z²) is above `WAKE_THRESHOLD_MG`, the robot
+runs its sequence; otherwise it goes straight back to sleep. No accelerometer
+interrupt is used.
+
+- Reaction time is up to 1 s, and a very short tap that happens between two
+  readings can be missed.
+- At rest the total is about 1000 mg (gravity), so set the threshold clearly
+  above that, or the robot will trigger on sensor noise.
+- Sleep interval and threshold are in `firmware/include/config.h`.
+
 ## Parts
 
 - Arduino Nano v3 (ATmega328P, 16 MHz)
@@ -13,8 +27,9 @@ random messages before going back to sleep.
 
 ## Wiring
 
-Both modules share the I2C bus on A4/A5. The ADXL345 interrupt goes to D2 so
-it can wake the Nano from power-down sleep.
+Both modules share the I2C bus on A4/A5. The ADXL345 INT1 → D2 wire is not
+used by the robot firmware (it polls the sensor); it is only needed for the
+`acceltest` INT1 checks and can be left in place.
 
 ```
                  Arduino Nano
@@ -26,7 +41,7 @@ it can wake the Nano from power-down sleep.
                │             │  └── ADXL345 SDA
                │ A5 (SCL) ───┼──┬── OLED SCL
                │             │  └── ADXL345 SCL
-               │ D2 (INT0) ──┼───── ADXL345 INT1
+               │ D2 (INT0) ──┼───── ADXL345 INT1 (optional, unused)
                └─────────────┘
  OLED + ADXL345 VCC → 5V, GND → GND
  ADXL345 CS → VCC (I2C mode), SDO → GND (address 0x53)
@@ -42,7 +57,7 @@ it can wake the Nano from power-down sleep.
 | ADXL345 (GY-291) | GND | GND | |
 | ADXL345 (GY-291) | SDA | A4 | I2C data (shared) |
 | ADXL345 (GY-291) | SCL | A5 | I2C clock (shared) |
-| ADXL345 (GY-291) | INT1 | D2 | Activity interrupt, active-low, wakes the MCU. Internal pull-up enabled in firmware |
+| ADXL345 (GY-291) | INT1 | D2 | Optional. Unused by the robot firmware (sensor is polled); used by `acceltest` only |
 | ADXL345 (GY-291) | CS | VCC on module | High = I2C mode |
 | ADXL345 (GY-291) | SDO | GND | I2C address 0x53 |
 | 3×AAA | + | 5V (through slide switch) | **Not VIN**: VIN needs ~7 V |
@@ -72,7 +87,13 @@ If upload fails with "not in sync", change `board` in `platformio.ini` to
 `nanoatmega328new`.
 
 For serial debug output, set `DEBUG_SERIAL 1` in `firmware/include/config.h`,
-then run `pio device monitor` (115200 baud).
+then run `pio device monitor` (115200 baud). Each wake-up prints one line:
+
+```
+x=-15 y=46 z=978 total=980 mg
+```
+
+Turn it off again for battery use.
 
 ## Hardware tests
 
@@ -96,17 +117,17 @@ pio device monitor -e acceltest
 On-board LED in the tests: slow blink = OK, fast blink = device not found.
 
 `acceltest` also checks that INT1 really reaches D2, and takes serial
-commands: `s` = sleep test (sleeps exactly like the robot and reports what
-woke it), `p` = pause/resume the value stream, `+`/`-` = change the activity
-threshold.
+commands: `s` = interrupt sleep test (wakes on an INT1 activity interrupt;
+the robot firmware no longer sleeps this way), `p` = pause/resume the value
+stream, `+`/`-` = change the activity threshold.
 
-### Robot wakes up without being pushed
+### Robot runs its sequence without being pushed
 
 The robot should only run its sequence once at power-on and then once per
-push. If it repeats on its own, something pulls D2 LOW during sleep. Set
-`DEBUG_SERIAL 1` in `config.h` and watch the monitor: each sleep prints the
-INT1 level and each wake prints `INT_SOURCE`. A wake without the activity
-bit (0x10) means D2 is floating or glitching, not a real push.
+push. If it repeats on its own, the total acceleration at rest is above
+`WAKE_THRESHOLD_MG`. Set `DEBUG_SERIAL 1` in `config.h`, watch the `total=`
+values with the robot standing still, and raise the threshold well above
+them (e.g. 1200–1300 mg).
 
 ### Troubleshooting I2C
 
@@ -121,5 +142,6 @@ bit (0x10) means D2 is floating or glitching, not a real push.
 
 - Messages: `firmware/src/messages.cpp` (UTF-8, `\n` = line break, max 3
   lines, about 12 characters per line)
-- Push sensitivity, text duration: `firmware/include/config.h`
+- Push threshold (`WAKE_THRESHOLD_MG`), sleep interval (`SLEEP_WDTO`), text
+  duration: `firmware/include/config.h`
 - Eye animation keyframes: `WAKE_ANIM` in `firmware/src/face.cpp`

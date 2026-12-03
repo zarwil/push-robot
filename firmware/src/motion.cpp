@@ -27,11 +27,16 @@ bool Motion::begin(uint8_t address, uint8_t activityThreshold) {
   write(REG_POWER_CTL, POWER_STANDBY);   // configure in standby
   write(REG_DATA_FORMAT, 0x28);          // INT_INVERT (active-low) | FULL_RES | +-2 g
   write(REG_BW_RATE, 0x18);              // LOW_POWER | 25 Hz output data rate
-  write(REG_THRESH_ACT, activityThreshold);
-  write(REG_ACT_INACT_CTL, 0xF0);        // activity: AC-coupled, X + Y + Z
-  write(REG_INT_MAP, 0x00);              // everything to INT1
-  write(REG_INT_ENABLE, 0x10);           // Activity interrupt only
+  if (activityThreshold) {
+    write(REG_THRESH_ACT, activityThreshold);
+    write(REG_ACT_INACT_CTL, 0xF0);      // activity: AC-coupled, X + Y + Z
+    write(REG_INT_MAP, 0x00);            // everything to INT1
+    write(REG_INT_ENABLE, 0x10);         // Activity interrupt only
+  } else {
+    write(REG_INT_ENABLE, 0x00);         // polled: no interrupts
+  }
   write(REG_POWER_CTL, POWER_MEASURE);
+  delay(50);                             // first samples ready
 
   clearInterrupt();
   return true;
@@ -48,6 +53,14 @@ void Motion::arm() {
 
 uint8_t Motion::clearInterrupt() {
   return read(REG_INT_SOURCE);
+}
+
+void Motion::readMg(int16_t& x, int16_t& y, int16_t& z) {
+  readRaw(x, y, z);
+  // FULL_RES: 3.9 mg/LSB, max +-512 LSB at +-2 g -> fits int16 after scaling.
+  x = (int16_t)((int32_t)x * 39 / 10);
+  y = (int16_t)((int32_t)y * 39 / 10);
+  z = (int16_t)((int32_t)z * 39 / 10);
 }
 
 void Motion::readRaw(int16_t& x, int16_t& y, int16_t& z) {

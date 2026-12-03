@@ -37,7 +37,7 @@
 static Motion motion;
 static bool accelOk = false;
 static uint16_t activityCount = 0;
-static uint8_t threshold = ACTIVITY_THRESHOLD;
+static uint8_t threshold = 8;  // 62.5 mg/LSB -> 0.5 g change from rest
 static bool streaming = true;
 
 static bool i2cPresent(uint8_t addr) {

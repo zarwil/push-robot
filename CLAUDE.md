@@ -37,8 +37,10 @@ and one of three random texts on an OLED, and goes back to sleep.
   - Use `F("...")` / `PSTR("...")` for string literals.
   - No `String`, no dynamic allocation.
 - No Adafruit sensor/display libraries; ADXL345 is driven by raw registers.
-- Wake from power-down uses a **LOW-level** INT0 interrupt; ADXL345 INT1 is configured
-  active-low (DATA_FORMAT INT_INVERT). Do not change to RISING/FALLING.
+- No accelerometer interrupt: the main app sleeps in power-down, the watchdog (interrupt
+  mode, no reset) wakes it every `SLEEP_WDTO` for one ADXL345 reading, and it runs the
+  sequence when total acceleration exceeds `WAKE_THRESHOLD_MG` (both in `config.h`).
+  INT1 → D2 is still wired but unused (only `acceltest` uses it).
 - Anything that uses Wire must run with interrupts enabled.
 - Texts: UTF-8, `\n` = line break, max 3 lines, ~12 characters per line with `helvB12`.
 - Keep commits small and focused; one feature per commit.
